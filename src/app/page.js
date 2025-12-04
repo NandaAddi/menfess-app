@@ -1,6 +1,7 @@
 'use client'; 
 
 import React, { useState, useEffect, useRef } from 'react';
+import { usePathname } from 'next/navigation'; 
 import { Send, Copy, Sparkles, MessageCircle, ChevronRight, Lock, LogOut, Check, ArrowRight, AlertCircle, Download, X, Edit2, Image as ImageIcon, Upload, Save, User, Share2 } from 'lucide-react'; 
 import { initializeApp } from 'firebase/app';
 import { 
@@ -93,6 +94,7 @@ const Button = ({ children, onClick, variant = 'primary', className = "", disabl
 
 // --- MAIN APP ---
 export default function Home() {
+  const pathname = usePathname(); 
   const [user, setUser] = useState(null);
   const [userData, setUserData] = useState(null); 
   const [view, setView] = useState('loading'); 
@@ -105,12 +107,11 @@ export default function Home() {
   
   // State Edit Profile
   const [showAvatarSelector, setShowAvatarSelector] = useState(false);
-  // const [editName, setEditName] = useState(''); // DIHAPUS: State edit nama
   const profileFileRef = useRef(null); 
 
   // State Share & Custom BG
   const [shareMessage, setShareMessage] = useState(null); 
-  const [showLinkShareModal, setShowLinkShareModal] = useState(false); // BARU: State modal share link
+  const [showLinkShareModal, setShowLinkShareModal] = useState(false); 
   const [isGeneratingImg, setIsGeneratingImg] = useState(false);
   const [bgType, setBgType] = useState('gradient');
   const [customBgUrl, setCustomBgUrl] = useState(null);
@@ -122,12 +123,29 @@ export default function Home() {
     setTimeout(() => setNotification(null), 4000);
   };
 
+  // --- LOGIC DETEKSI URL ---
+  useEffect(() => {
+    if (pathname && pathname.startsWith('/u/')) {
+        const usernameFromUrl = pathname.split('/u/')[1]; 
+        if (usernameFromUrl) {
+            console.log("Mode Publik Terdeteksi untuk:", usernameFromUrl);
+            setTargetUser(usernameFromUrl);
+            setView('public-send');
+        }
+    }
+  }, [pathname]);
+
   // --- AUTH & DATA FLOW ---
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         setUser(currentUser);
-        if (currentUser.isAnonymous) return; 
+        if (currentUser.isAnonymous) {
+            if (!pathname.startsWith('/u/')) {
+                // Logic optional jika anonim di home
+            }
+            return; 
+        }
 
         try {
             const userDocRef = doc(db, "users", currentUser.uid);
@@ -135,8 +153,9 @@ export default function Home() {
               if (doc.exists()) {
                 const data = doc.data();
                 setUserData(data);
-                // setEditName(data.username); // DIHAPUS
-                setView('dashboard');
+                if (!pathname.startsWith('/u/')) {
+                    setView('dashboard');
+                }
               } else {
                 setView('setup-username');
               }
@@ -144,16 +163,18 @@ export default function Home() {
             return () => unsubUser();
         } catch (err) {
             console.error(err);
-            setView('landing');
+            if (!pathname.startsWith('/u/')) setView('landing');
         }
       } else {
         setUser(null);
         setUserData(null);
-        setView('landing');
+        if (!pathname.startsWith('/u/')) {
+            setView('landing');
+        }
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [pathname]); 
 
   useEffect(() => {
     if (view !== 'dashboard' || !userData?.username) return;
@@ -191,7 +212,6 @@ export default function Home() {
     }
   };
 
-  // Update Avatar dari Preset
   const handleChangeAvatar = async (url) => {
     try {
       await updateDoc(doc(db, "users", user.uid), { photoURL: url });
@@ -201,14 +221,10 @@ export default function Home() {
     }
   };
 
-  // Upload Avatar Custom
   const handleProfileUpload = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-
-    if (file.size > 1024 * 1024) { // Limit 1MB
-       return showNotification("File terlalu besar (Max 1MB)", 'error');
-    }
+    if (file.size > 1024 * 1024) return showNotification("File max 1MB", 'error');
 
     const reader = new FileReader();
     reader.onloadend = async () => {
@@ -223,11 +239,9 @@ export default function Home() {
     reader.readAsDataURL(file);
   };
 
-  // DIHAPUS: handleSaveProfileChanges karena tidak ada lagi ganti username di modal ini
-
   const handleLogout = async () => {
     await signOut(auth);
-    setView('landing');
+    window.location.href = "/"; 
   };
 
   const handleSendMessage = async () => {
@@ -244,7 +258,7 @@ export default function Home() {
       setMessageInput('');
       setView('sent-success');
     } catch (error) {
-      showNotification('Gagal mengirim', 'error');
+      showNotification('Gagal mengirim: ' + error.message, 'error');
     } finally {
       setIsSending(false);
     }
@@ -268,18 +282,17 @@ export default function Home() {
       const image = canvas.toDataURL("image/png");
       const link = document.createElement("a");
       link.href = image;
-      link.download = `${fileNamePrefix}-${userData.username}.png`;
+      link.download = `${fileNamePrefix}-${userData?.username || 'card'}.png`;
       link.click();
       showNotification("Gambar didownload! Cek galeri.");
     } catch (err) {
       console.error(err);
-      showNotification("Gagal membuat gambar: " + err.message, "error");
+      showNotification("Gagal membuat gambar", "error");
     } finally {
       setIsGeneratingImg(false);
     }
   };
 
-  // --- HANDLE BACKGROUND UPLOAD (SHARE CARD) ---
   const handleBgUpload = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -289,9 +302,8 @@ export default function Home() {
     }
   };
 
-  // --- MODAL & POPUPS ---
+  // --- MODALS ---
 
-  // 1. Edit Profile Modal (Tanpa Ganti Username)
   const renderProfileModal = () => (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
       <div className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
@@ -299,12 +311,8 @@ export default function Home() {
           <h3 className="text-xl font-bold text-gray-800">Ganti Foto Profil</h3>
           <button onClick={() => setShowAvatarSelector(false)} className="p-2 hover:bg-gray-100 rounded-full"><X size={20}/></button>
         </div>
-
-        {/* Section Ganti Foto */}
         <div>
             <label className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 block">Upload Foto</label>
-            
-            {/* Tombol Upload Custom */}
             <button 
                 onClick={() => profileFileRef.current?.click()}
                 className="w-full py-3 mb-4 rounded-xl border-2 border-dashed border-gray-300 hover:border-fuchsia-500 hover:bg-fuchsia-50 transition flex items-center justify-center gap-2 text-gray-500 font-bold text-sm"
@@ -313,8 +321,6 @@ export default function Home() {
                 Pilih dari Galeri
             </button>
             <input type="file" ref={profileFileRef} className="hidden" accept="image/*" onChange={handleProfileUpload} />
-
-            {/* Grid Preset */}
             <p className="text-xs text-center text-gray-400 mb-2">- Atau pilih avatar -</p>
             <div className="grid grid-cols-4 gap-3">
             {AVATARS.map((url, idx) => (
@@ -333,98 +339,41 @@ export default function Home() {
     </div>
   );
 
-  // 2. Share Message Modal (Balas Pesan)
   const renderShareModal = () => (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in overflow-y-auto">
       <div className="w-full max-w-sm flex flex-col items-center gap-6">
-        
-        {/* AREA KANVAS PESAN */}
         <div 
           ref={shareRef}
           style={{ 
             width: '375px', 
             minHeight: '667px', 
-            backgroundImage: bgType === 'image' && customBgUrl 
-              ? `url(${customBgUrl})` 
-              : 'linear-gradient(135deg, #8EC5FC 0%, #E0C3FC 100%)',
+            backgroundImage: bgType === 'image' && customBgUrl ? `url(${customBgUrl})` : 'linear-gradient(135deg, #8EC5FC 0%, #E0C3FC 100%)',
             backgroundSize: 'cover',
             backgroundPosition: 'center',
             backgroundRepeat: 'no-repeat',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            textAlign: 'center',
-            position: 'relative',
-            overflow: 'hidden',
-            fontFamily: 'sans-serif',
-            color: '#000000', 
-            boxSizing: 'border-box',
-            padding: '40px 20px', 
-            gap: '40px' 
+            display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', position: 'relative', overflow: 'hidden', fontFamily: 'sans-serif', color: '#000000', boxSizing: 'border-box', padding: '40px 20px', gap: '40px' 
           }} 
         >
             {bgType === 'gradient' && (
-              <>
-                <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', backgroundImage: 'url("https://www.transparenttextures.com/patterns/noise.png")', opacity: 0.2, mixBlendMode: 'overlay' }}></div>
-              </>
+              <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', backgroundImage: 'url("https://www.transparenttextures.com/patterns/noise.png")', opacity: 0.2, mixBlendMode: 'overlay' }}></div>
             )}
-
             <div 
                 style={{ 
-                  position: 'relative',
-                  width: '100%', 
-                  maxWidth: '320px',
-                  borderRadius: '2rem',
-                  padding: '2.5rem 2rem', 
-                  transform: 'rotate(-2deg)',
-                  backgroundColor: 'rgba(255, 255, 255, 0.8)', 
-                  border: '1px solid #ffffff',
-                  boxShadow: '0 20px 40px rgba(0,0,0,0.1)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  zIndex: 10,
-                  marginTop: 'auto' 
+                  position: 'relative', width: '100%', maxWidth: '320px', borderRadius: '2rem', padding: '2.5rem 2rem', transform: 'rotate(-2deg)', backgroundColor: 'rgba(255, 255, 255, 0.8)', border: '1px solid #ffffff', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 10, marginTop: 'auto' 
                 }}
             >
-               <div style={{ 
-                 fontWeight: 'bold', 
-                 fontSize: shareMessage?.content.length > 100 ? '1.25rem' : '1.875rem', 
-                 marginBottom: '1.5rem', 
-                 lineHeight: '1.5', 
-                 color: '#1f2937', 
-                 wordWrap: 'break-word',
-                 overflowWrap: 'break-word',
-                 wordBreak: 'break-word',
-                 whiteSpace: 'pre-wrap', 
-                 width: '100%'
-               }}>
+               <div style={{ fontWeight: 'bold', fontSize: shareMessage?.content.length > 100 ? '1.25rem' : '1.875rem', marginBottom: '1.5rem', lineHeight: '1.5', color: '#1f2937', wordWrap: 'break-word', overflowWrap: 'break-word', wordBreak: 'break-word', whiteSpace: 'pre-wrap', width: '100%' }}>
                  "{shareMessage?.content}"
                </div>
-               
                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', fontWeight: 'bold', letterSpacing: '0.1em', fontSize: '0.875rem', textTransform: 'uppercase', color: '#6b7280' }}>
-                 <div style={{ width: '2rem', height: '2px', backgroundColor: '#9ca3af' }}></div>
-                 Anonymous
-                 <div style={{ width: '2rem', height: '2px', backgroundColor: '#9ca3af' }}></div>
+                 <div style={{ width: '2rem', height: '2px', backgroundColor: '#9ca3af' }}></div> Anonymous <div style={{ width: '2rem', height: '2px', backgroundColor: '#9ca3af' }}></div>
                </div>
             </div>
-
-            <div style={{ 
-              display: 'flex', 
-              flexDirection: 'column', 
-              alignItems: 'center', 
-              gap: '0.5rem', 
-              zIndex: 10,
-              marginTop: 'auto' 
-            }}>
-
-               <p style={{ fontWeight: 'bold', fontSize: '0.8rem', letterSpacing: '-0.025em', marginTop: '0.5rem', color: 'rgba(255, 255, 255, 0.9)', textShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
-                 {DOMAIN_NAME}/u/{userData?.username}
-               </p>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', zIndex: 10, marginTop: 'auto' }}>
+               <div style={{ padding: '0.5rem 1.5rem', borderRadius: '9999px', fontWeight: 'bold', fontSize: '1.125rem', backgroundColor: '#000000', color: '#ffffff', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}>Kirim pesan rahasia! 🤫</div>
+               <p style={{ fontWeight: 'bold', fontSize: '1.25rem', letterSpacing: '-0.025em', marginTop: '0.5rem', color: 'rgba(255, 255, 255, 0.9)', textShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>{DOMAIN_NAME}/u/{userData?.username}</p>
             </div>
         </div>
-
         <div className="flex flex-col gap-3 w-full max-w-[375px]">
            <div className="flex gap-2">
              <button onClick={() => setBgType('gradient')} className={`flex-1 py-3 rounded-xl font-bold text-sm transition ${bgType === 'gradient' ? 'bg-white text-gray-900' : 'bg-gray-800 text-gray-400'}`}>Gradient</button>
@@ -438,98 +387,30 @@ export default function Home() {
     </div>
   );
 
-  // 3. Link Share Modal (Promosi Link Sendiri) - BARU
   const renderLinkShareModal = () => (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in overflow-y-auto">
       <div className="w-full max-w-sm flex flex-col items-center gap-6">
-        
-        {/* AREA KANVAS PROFIL */}
         <div 
           ref={shareRef}
           style={{ 
-            width: '375px', 
-            minHeight: '667px', 
-            backgroundImage: bgType === 'image' && customBgUrl 
-              ? `url(${customBgUrl})` 
-              : 'linear-gradient(135deg, #FF9A9E 0%, #FECFEF 99%, #FECFEF 100%)', // Gradient beda dikit biar fresh
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            backgroundRepeat: 'no-repeat',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            textAlign: 'center',
-            position: 'relative',
-            overflow: 'hidden',
-            fontFamily: 'sans-serif',
-            color: '#000000', 
-            boxSizing: 'border-box',
-            padding: '40px 20px', 
-            gap: '40px' 
+            width: '375px', minHeight: '667px', backgroundImage: bgType === 'image' && customBgUrl ? `url(${customBgUrl})` : 'linear-gradient(135deg, #FF9A9E 0%, #FECFEF 99%, #FECFEF 100%)', backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', position: 'relative', overflow: 'hidden', fontFamily: 'sans-serif', color: '#000000', boxSizing: 'border-box', padding: '40px 20px', gap: '40px' 
           }} 
         >
             {bgType === 'gradient' && (
               <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', backgroundImage: 'url("https://www.transparenttextures.com/patterns/noise.png")', opacity: 0.2, mixBlendMode: 'overlay' }}></div>
             )}
-
-            {/* Kotak Profil */}
             <div 
-                style={{ 
-                  position: 'relative',
-                  width: '100%', 
-                  maxWidth: '320px',
-                  borderRadius: '2rem',
-                  padding: '2.5rem 2rem', 
-                  transform: 'rotate(2deg)', // Rotasi kebalikan biar variasi
-                  backgroundColor: 'rgba(255, 255, 255, 0.9)', 
-                  border: '1px solid #ffffff',
-                  boxShadow: '0 20px 40px rgba(0,0,0,0.1)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  zIndex: 10,
-                  marginTop: 'auto' 
-                }}
+                style={{ position: 'relative', width: '100%', maxWidth: '320px', borderRadius: '2rem', padding: '2.5rem 2rem', transform: 'rotate(2deg)', backgroundColor: 'rgba(255, 255, 255, 0.9)', border: '1px solid #ffffff', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 10, marginTop: 'auto' }}
             >
-               {/* Foto Profil di Tengah */}
-               <img 
-                  src={userData?.photoURL} 
-                  alt="Profile" 
-                  style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover', marginBottom: '1rem', border: '3px solid white', boxShadow: '0 4px 10px rgba(0,0,0,0.1)' }} 
-               />
-
-               <div style={{ 
-                 fontWeight: 'bold', 
-                 fontSize: '1.5rem', 
-                 marginBottom: '0.5rem', 
-                 lineHeight: '1.4', 
-                 color: '#1f2937', 
-                 wordWrap: 'break-word',
-               }}>
-                 Send me anonymous messages!
-               </div>
-               
-               <div style={{ fontSize: '0.9rem', color: '#6b7280', marginBottom: '1rem' }}>
-                 I won't know who sent it 🤫
-               </div>
+               <img src={userData?.photoURL} alt="Profile" style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover', marginBottom: '1rem', border: '3px solid white', boxShadow: '0 4px 10px rgba(0,0,0,0.1)' }} />
+               <div style={{ fontWeight: 'bold', fontSize: '1.5rem', marginBottom: '0.5rem', lineHeight: '1.4', color: '#1f2937', wordWrap: 'break-word' }}>Send me anonymous messages!</div>
+               <div style={{ fontSize: '0.9rem', color: '#6b7280', marginBottom: '1rem' }}>I won't know who sent it 🤫</div>
             </div>
-
-            <div style={{ 
-              display: 'flex', 
-              flexDirection: 'column', 
-              alignItems: 'center', 
-              gap: '0.5rem', 
-              zIndex: 10,
-              marginTop: 'auto' 
-            }}>
-
-               <p style={{ fontWeight: 'bold', fontSize: '0.9rem', letterSpacing: '-0.025em', marginTop: '0.5rem', color: 'rgba(255, 255, 255, 0.9)', textShadow: '0 2px 4px rgba(0, 0, 0, 0.1)' }}>
-                 {DOMAIN_NAME}/u/{userData?.username}
-               </p>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', zIndex: 10, marginTop: 'auto' }}>
+               <div style={{ padding: '0.5rem 1.5rem', borderRadius: '9999px', fontWeight: 'bold', fontSize: '1.125rem', backgroundColor: '#000000', color: '#ffffff', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}>Tap to reply 👆</div>
+               <p style={{ fontWeight: 'bold', fontSize: '1.25rem', letterSpacing: '-0.025em', marginTop: '0.5rem', color: 'rgba(255, 255, 255, 0.9)', textShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>{DOMAIN_NAME}/u/{userData?.username}</p>
             </div>
         </div>
-
         <div className="flex flex-col gap-3 w-full max-w-[375px]">
            <div className="flex gap-2">
              <button onClick={() => setBgType('gradient')} className={`flex-1 py-3 rounded-xl font-bold text-sm transition ${bgType === 'gradient' ? 'bg-white text-gray-900' : 'bg-gray-800 text-gray-400'}`}>Gradient</button>
@@ -543,8 +424,7 @@ export default function Home() {
     </div>
   );
 
-  // --- VIEWS ---
-
+  // --- RENDER UTAMA ---
   const renderDashboard = () => (
     <div className="max-w-md mx-auto pt-8 px-4 pb-20">
       <header className="flex justify-between items-center mb-8 bg-white/40 p-3 rounded-full backdrop-blur-sm border border-white/50">
@@ -573,63 +453,29 @@ export default function Home() {
            </div>
            <Sparkles className="text-yellow-400" size={20} />
         </div>
-        
         <div className="flex items-center gap-2 bg-white p-3 rounded-xl mb-4 border border-gray-100 shadow-inner">
           <span className="text-gray-600 truncate text-sm flex-1 font-mono">{DOMAIN_NAME}/u/{userData?.username}</span>
           <button onClick={() => {navigator.clipboard.writeText(`https://${DOMAIN_NAME}/u/${userData?.username}`); showNotification('Link disalin!');}} className="p-2 bg-gray-100 rounded-lg hover:bg-gray-200">
              <Copy size={16} />
           </button>
         </div>
-        
         <div className="grid grid-cols-2 gap-3">
-            <Button 
-                onClick={() => setShowLinkShareModal(true)}
-                className="!py-3 text-sm font-semibold"
-                icon={Share2}
-            >
-            Share Profile
-            </Button>
-            <Button 
-                variant="secondary" 
-                icon={ChevronRight} 
-                className="!py-3 text-sm font-semibold border border-gray-200"
-                onClick={() => {setTargetUser(userData?.username); setView('public-send');}}
-            >
-            Lihat publik
-            </Button>
+            <Button onClick={() => setShowLinkShareModal(true)} className="!py-3 text-sm font-semibold" icon={Share2}>Share Profile</Button>
+            <Button variant="secondary" icon={ChevronRight} className="!py-3 text-sm font-semibold border border-gray-200" onClick={() => {setTargetUser(userData?.username); setView('public-send');}}>Lihat publik</Button>
         </div>
       </GlassCard>
 
       <div className="space-y-4">
-        <h3 className="font-bold text-gray-700 text-lg flex items-center gap-2 pl-2">
-          <MessageCircle size={20} className="text-fuchsia-500" />
-          Pesan Masuk ({messages.length})
-        </h3>
+        <h3 className="font-bold text-gray-700 text-lg flex items-center gap-2 pl-2"><MessageCircle size={20} className="text-fuchsia-500" /> Pesan Masuk ({messages.length})</h3>
         {messages.length === 0 ? (
-          <div className="text-center py-12 opacity-50 bg-white/20 rounded-3xl border border-dashed border-gray-300">
-            <Lock size={24} className="mx-auto mb-2 text-gray-400" />
-            <p className="text-sm text-gray-500">Belum ada rahasia...</p>
-          </div>
+          <div className="text-center py-12 opacity-50 bg-white/20 rounded-3xl border border-dashed border-gray-300"><Lock size={24} className="mx-auto mb-2 text-gray-400" /><p className="text-sm text-gray-500">Belum ada rahasia...</p></div>
         ) : (
           messages.map((msg) => (
             <div key={msg.id} onClick={() => setShareMessage(msg)} className="cursor-pointer transition-transform hover:scale-[1.02] active:scale-[0.98]">
-              <div className={`p-6 rounded-3xl shadow-sm border border-white/60 relative overflow-hidden
-                   ${msg.background === 1 ? 'bg-gradient-to-br from-blue-50 to-indigo-50' : 
-                     msg.background === 2 ? 'bg-gradient-to-br from-pink-50 to-rose-50' : 
-                     'bg-gradient-to-br from-white to-gray-50'}`}>
-                  
-                  <div className="absolute top-4 right-4 text-gray-300">
-                    <ImageIcon size={18} />
-                  </div>
-
-                  <div className="font-bold text-gray-800 text-lg mb-4 text-center leading-relaxed">
-                    "{msg.content}"
-                  </div>
-                  <div className="flex justify-center items-center gap-2">
-                    <span className="text-[10px] font-bold bg-white/50 px-3 py-1 rounded-full text-gray-500 uppercase tracking-widest">
-                       Reply on Story
-                    </span>
-                  </div>
+              <div className={`p-6 rounded-3xl shadow-sm border border-white/60 relative overflow-hidden ${msg.background === 1 ? 'bg-gradient-to-br from-blue-50 to-indigo-50' : msg.background === 2 ? 'bg-gradient-to-br from-pink-50 to-rose-50' : 'bg-gradient-to-br from-white to-gray-50'}`}>
+                  <div className="absolute top-4 right-4 text-gray-300"><ImageIcon size={18} /></div>
+                  <div className="font-bold text-gray-800 text-lg mb-4 text-center leading-relaxed">"{msg.content}"</div>
+                  <div className="flex justify-center items-center gap-2"><span className="text-[10px] font-bold bg-white/50 px-3 py-1 rounded-full text-gray-500 uppercase tracking-widest">Reply on Story</span></div>
               </div>
             </div>
           ))
@@ -638,17 +484,13 @@ export default function Home() {
     </div>
   );
 
-  // ... (Bagian renderLanding, renderSetupUsername, renderPublicSend, renderSentSuccess SAMA SEPERTI SEBELUMNYA) ...
+  // Render sisa view (Landing, Setup, Public, dll)
   const renderLanding = () => (
     <div className="flex flex-col items-center justify-center min-h-[80vh] text-center px-6">
-      <div className="mb-6 p-4 bg-white/30 rounded-full shadow-xl animate-bounce">
-        <Sparkles size={48} className="text-fuchsia-600" />
-      </div>
+      <div className="mb-6 p-4 bg-white/30 rounded-full shadow-xl animate-bounce"><Sparkles size={48} className="text-fuchsia-600" /></div>
       <h1 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-violet-600 to-fuchsia-600 mb-4 tracking-tight">Whisper Link</h1>
       <p className="text-gray-600 mb-8 max-w-xs mx-auto">Buat link rahasia di <b>{DOMAIN_NAME}</b>, ganti avatar lucu, dan share balasan keren di IG Story.</p>
-      <Button onClick={handleGoogleLogin} variant="google" className="max-w-xs !py-3">
-        Continue with Google
-      </Button>
+      <Button onClick={handleGoogleLogin} variant="google" className="max-w-xs !py-3">Continue with Google</Button>
     </div>
   );
 
@@ -668,14 +510,15 @@ export default function Home() {
   const renderPublicSend = () => (
     <div className="max-w-md mx-auto pt-10 px-6 min-h-screen flex flex-col">
        <div className="flex-1 flex flex-col justify-center text-center">
+        {/* Fix: Pastikan foto ada fallbacknya biar ga error kalau user blm punya foto */}
         <img src={userData?.photoURL || `https://api.dicebear.com/7.x/notionists/svg?seed=${targetUser}`} className="w-20 h-20 rounded-full mx-auto mb-4 bg-white shadow-lg border-2 border-white object-cover" />
         <h2 className="font-bold text-gray-800">Kirim ke @{targetUser}</h2>
         <GlassCard className="p-6 my-6">
-          <textarea className="w-full h-32 bg-transparent border-none outline-none text-center resize-none text-lg" placeholder="Apapun isi hatimu ungkapin cuy!" value={messageInput} onChange={e => setMessageInput(e.target.value)}></textarea>
+          <textarea className="w-full h-32 bg-transparent border-none outline-none text-center resize-none text-lg" placeholder="Rahasia..." value={messageInput} onChange={e => setMessageInput(e.target.value)}></textarea>
         </GlassCard>
         <Button onClick={handleSendMessage} disabled={isSending || !messageInput}>{isSending ? '...' : 'Kirim'}</Button>
        </div>
-       <button onClick={() => setView(user ? 'dashboard' : 'landing')} className="pb-8 text-gray-400 text-sm">Kembali</button>
+       <button onClick={() => { setView('landing'); window.location.href = '/'; }} className="pb-8 text-gray-400 text-sm">Buat link sendiri</button>
     </div>
   );
 
